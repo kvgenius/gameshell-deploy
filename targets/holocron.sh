@@ -508,7 +508,11 @@ holocron_create() {
 	if ! printf '%s' "${HL_EXTRA_LINES:-}" | hl_remote '
 		EXTRA=$(cat)
 		umask 077
-		sudo install -d -m 700 /etc/holocron "$ENV_DIR"
+		# /etc/holocron is shared with the Holocron box setup (755 root:root; the unprivileged heartbeat scripts read
+		# /etc/holocron/heartbeat-*.url). install -d -m also resets the mode of a directory that already exists, so
+		# never give it a restrictive mode here: only the per-game env directory is 700. (No apostrophes: this is inside single quotes.)
+		sudo install -d -m 755 /etc/holocron
+		sudo install -d -m 700 "$ENV_DIR"
 		PW=$(python3 -c "import secrets; print(secrets.token_hex(24))")
 		TMP=$(sudo mktemp "$ENV_DIR/.env.XXXXXX")
 		{

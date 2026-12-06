@@ -80,6 +80,22 @@ test_the_database_password_is_generated_on_the_box() {
 	assert_out_lacks "password"
 }
 
+# /etc/holocron is shared with the Holocron box setup and must stay 755 root:root (its heartbeat scripts run as an
+# unprivileged user and read /etc/holocron/heartbeat-*.url). `install -d -m MODE` resets the mode of a directory that
+# already exists, so an earlier version's `install -d -m 700 /etc/holocron ...` locked that user out on every create.
+test_creating_a_game_never_gives_etc_holocron_a_restrictive_mode() {
+	setup_holocron
+	deploy
+	assert_rc 0
+	assert_remote_has 'install -d -m 755 /etc/holocron'
+	assert_remote_has 'install -d -m 700 "$ENV_DIR"'
+	# No install/mkdir/chmod/chown line in any remote script may name /etc/holocron itself (not a subdirectory)
+	# together with a mode other than 755.
+	local bad
+	bad=$(remote_scripts | grep -E '(install|mkdir|chmod)[^#]*/etc/holocron([[:space:]"]|$)' | grep -vE '[[:space:]]-m[[:space:]]*755[[:space:]]|chmod[[:space:]]+755[[:space:]]' || true)
+	[[ -z "$bad" ]] || fail "a remote script changes /etc/holocron to something other than 755: $bad"
+}
+
 test_extra_env_values_can_come_from_a_yaml_file() {
 	setup_holocron 'EXTRA_ENV_VARS=+YT_KEY'
 	printf '  - key: MY_GAME_YT_KEY\n    scope: RUN_AND_BUILD_TIME\n    value: "a \\"quoted\\" \\\\ value"\n' >"$T/extra.yaml"

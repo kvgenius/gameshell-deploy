@@ -155,7 +155,7 @@ sed -i -e 's/REPLACE_CARD_JUDGE_SQL_PASSWORD/'"$CARD_JUDGE_SQL_PASSWORD"'/g' "$S
 DROPLET_IP=$(
 	doctl compute droplet create "$DROPLET_NAME" \
 		--ssh-keys=$SSH_KEY_ID \
-		--region=nyc3 \
+		--region=nyc1 \
 		--image=centos-stream-10-x64 \
 		--size="$DROPLET_SIZE" \
 		--user-data-file="$SETUP_SCRIPT_PATH" \

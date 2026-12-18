@@ -13,6 +13,7 @@ import { createRedeployPanel } from "./redeployPanel";
 import { createCodeBanner } from "./codeBanner";
 import { createManageSwitch } from "./manageSwitch";
 import { createFunnelPanel } from "./funnelPanel";
+import { createTargetsPanel } from "./targetsPanel";
 import { startCodeCheckPolling } from "./codeCheck";
 import { createTabs } from "./tabs";
 import { createThemeSwitcher } from "./themeSwitcher";
@@ -115,11 +116,12 @@ const redeploy = createRedeployPanel();
 const codeBanner = createCodeBanner();
 const manageSwitch = createManageSwitch();
 const funnel = createFunnelPanel();
+const targetsPanel = createTargetsPanel();
 
 // A deployed game picks Redeploy or Teardown with the switch on top; only the
 // chosen form is shown, so the two sets of fields are never conflated.
 const actionTabContent = el("div", "action-tab");
-actionTabContent.append(funnel.el, manageSwitch.el, deploy.el, redeploy.el, teardown.el);
+actionTabContent.append(targetsPanel.el, funnel.el, manageSwitch.el, deploy.el, redeploy.el, teardown.el);
 
 const tabs = createTabs(
   [
@@ -215,6 +217,7 @@ function render(): void {
   redeploy.render();
   teardown.render();
   funnel.render();
+  targetsPanel.render();
 }
 
 subscribe(render);

@@ -367,6 +367,23 @@ type StatusResult struct {
 	Holocron bool `json:"holocron"`
 	// FunnelOn is whether Tailscale Funnel is serving the game (home server only).
 	FunnelOn bool `json:"funnelOn"`
+	// Targets is what each deployment target holds of the game, checked live
+	// on every target (not only the one deploy.conf names), so a copy left
+	// running somewhere else still shows. Empty when it wasn't checked.
+	Targets []TargetStatus `json:"targets"`
+}
+
+// TargetStatus is one deployment target's live answer for a game.
+type TargetStatus struct {
+	// Target is "digitalocean" or "holocron".
+	Target string `json:"target"`
+	// State is "up" (app and database both there), "partial" (only some of
+	// it), "down" (nothing) or "unknown" (the target couldn't be asked).
+	State string `json:"state"`
+	// Detail says what was found, in words for the operator.
+	Detail string `json:"detail"`
+	// Error is why the target couldn't be asked, when State is "unknown".
+	Error string `json:"error"`
 }
 
 // CheckStatus looks up appName (deploy.conf's APP_NAME, not the games/
@@ -588,6 +605,14 @@ func resumeAfterDrain() {
 	runningMu.Lock()
 	defer runningMu.Unlock()
 	draining = false
+}
+
+// Busy reports whether a create, delete or redeploy is in flight for name.
+func Busy(name string) bool {
+	runningMu.Lock()
+	defer runningMu.Unlock()
+	_, ok := runningCmds[name]
+	return ok
 }
 
 func release(appName string) {

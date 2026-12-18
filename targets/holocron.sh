@@ -583,7 +583,7 @@ holocron_delete() {
 		[ "$n" = 0 ] || echo database
 		sudo test -e "$ENVF" && echo envfile
 		exit 0
-	' | tr -d '') || hl_die "Could not reach the box."
+	' | tr -d '\r') || hl_die "Could not reach the box."
 	if [[ -z "$present" ]]; then
 		echo "Nothing to delete: no container, database or env file for $APP_NAME on the box."
 		gsd_clear_deployment
@@ -758,23 +758,26 @@ holocron_info() {
 		state=absent
 		if sudo docker container inspect "$CONTAINER" >/dev/null 2>&1; then
 			state=$(sudo docker inspect -f "{{if .State.Running}}running{{else}}stopped{{end}}" "$CONTAINER")
+			# The port the container is really published on wins over deploy.conf, so
+			# Funnel is still matched when the game went up with another host port.
+			cp=$(sudo docker inspect -f "{{range .NetworkSettings.Ports}}{{range .}}{{.HostPort}} {{end}}{{end}}" "$CONTAINER" 2>/dev/null | awk "{ print \$1 }")
+			[ -n "$cp" ] && HP=$cp
 		fi
 		db=no
 		n=$(msqlq -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '"'"'$DB'"'"'" 2>/dev/null || echo 0)
 		[ "$n" = 0 ] || db=yes
+		envfile=no
+		sudo test -e "$ENVF" && envfile=yes
 		created=$(sudo docker inspect -f "{{.Created}}" "$CONTAINER" 2>/dev/null || true)
 		funnel=no
 		furl=
 		fs=$(sudo tailscale funnel status 2>/dev/null || true)
-		if printf "%s
-" "$fs" | grep -q "127.0.0.1:$HP"; then
+		if printf "%s\n" "$fs" | grep -Eq "127\.0\.0\.1:$HP([^0-9]|\$)"; then
 			funnel=yes
-			furl=$(printf "%s
-" "$fs" | awk -v hp="127.0.0.1:$HP" '"'"'/^https:\/\// { u = $1 } index($0, hp) { print u; exit }'"'"')
+			furl=$(printf "%s\n" "$fs" | awk -v hp="127.0.0.1:$HP" '"'"'/^https:\/\// { u = $1 } index($0, hp) { print u; exit }'"'"')
 		fi
-		printf "HOLOCRON_INFO	%s	%s	%s	%s	%s
-" "$state" "$db" "$created" "$funnel" "$furl"
-	' | tr -d ''
+		printf "HOLOCRON_INFO\t%s\t%s\t%s\t%s\t%s\t%s\n" "$state" "$db" "$created" "$funnel" "$furl" "$envfile"
+	' | tr -d '\r'
 }
 
 holocron_funnel() { # $1 = on|off|status

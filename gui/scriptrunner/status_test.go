@@ -1,6 +1,9 @@
 package scriptrunner
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 const dropletsJSON = `[
   {"id": 1, "name": "track-timeline-database", "created_at": "2026-10-03T17:02:09Z"},
@@ -52,7 +55,7 @@ func TestStatusForPartial(t *testing.T) {
 
 func TestStatusForDown(t *testing.T) {
 	got := snapshot(t, dropletsJSON, appsJSON).statusFor("timeline-trivia")
-	if got != (StatusResult{}) {
+	if !reflect.DeepEqual(got, StatusResult{}) {
 		t.Fatalf("expected zero status, got %+v", got)
 	}
 }
@@ -61,7 +64,7 @@ func TestStatusForEmptyName(t *testing.T) {
 	// strings.Contains(x, "") is always true; an unset APP_NAME must not
 	// claim every game is deployed.
 	got := snapshot(t, dropletsJSON, appsJSON).statusFor("")
-	if got != (StatusResult{}) {
+	if !reflect.DeepEqual(got, StatusResult{}) {
 		t.Fatalf("expected zero status, got %+v", got)
 	}
 }
@@ -69,7 +72,7 @@ func TestStatusForEmptyName(t *testing.T) {
 func TestParseEmptyAccount(t *testing.T) {
 	// doctl prints [] for an account with nothing in it.
 	s := snapshot(t, "[]", "[]")
-	if got := s.statusFor("track-timeline"); got != (StatusResult{}) {
+	if got := s.statusFor("track-timeline"); !reflect.DeepEqual(got, StatusResult{}) {
 		t.Fatalf("expected zero status, got %+v", got)
 	}
 }

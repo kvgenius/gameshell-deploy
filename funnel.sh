@@ -7,6 +7,8 @@
 #         ./funnel.sh APP_NAME off
 #         ./funnel.sh APP_NAME status
 #         ./funnel.sh APP_NAME info      (one machine-readable line; the GUI uses it)
+#         ./funnel.sh APP_NAME probe     (the same line for any game, whatever its
+#                                         TARGET: is it on the home server at all?)
 #   Funnel only allows ports 443, 8443 and 10000 on the box's .ts.net name, so
 #   at most three games can be public, one each. deploy.conf's
 #   HOLOCRON_FUNNEL_PORT says which port this game uses; the game itself stays
@@ -36,12 +38,12 @@ for arg in "$@"; do
 			echo "Unknown option: $arg"
 			exit 1
 			;;
-		on | off | status | info) ACTION="$arg" ;;
+		on | off | status | info | probe) ACTION="$arg" ;;
 		*) APP_NAME_ARG="$arg" ;;
 	esac
 done
-: "${APP_NAME_ARG:?Usage: ./funnel.sh APP_NAME on|off|status|info [--yes]}"
-: "${ACTION:?Usage: ./funnel.sh APP_NAME on|off|status|info [--yes]}"
+: "${APP_NAME_ARG:?Usage: ./funnel.sh APP_NAME on|off|status|info|probe [--yes]}"
+: "${ACTION:?Usage: ./funnel.sh APP_NAME on|off|status|info|probe [--yes]}"
 # games/ normally sits beside this script; GAMESHELL_DEPLOY_GAMES_DIR (set by the
 # web UI) moves it, so per-game state can live apart from the install.
 GAMES_DIR="${GAMESHELL_DEPLOY_GAMES_DIR:-$OPS_DIR/games}"
@@ -68,6 +70,19 @@ fi
 source "$CONFIG_PATH"
 : "${APP_NAME:?deploy.conf must set APP_NAME}"
 gsd_require_allowed_app "$APP_NAME"
+
+# probe asks the box about a game whatever its TARGET says, so the GUI can see a
+# copy that is up there while deploy.conf points elsewhere. It only reads. A
+# game set up for Digital Ocean may have no HOLOCRON_HOST_PORT: any valid port
+# lets hl_load run, and holocron_info goes by the port the container is
+# actually published on when there is one.
+if [[ "$ACTION" == "probe" ]]; then
+	HOLOCRON_HOST_PORT="${HOLOCRON_HOST_PORT:-65535}"
+	# shellcheck source=targets/holocron.sh
+	source "$OPS_DIR/targets/holocron.sh"
+	holocron_info
+	exit 0
+fi
 
 gsd_resolve_target
 if [[ "$TARGET" != "holocron" ]]; then

@@ -519,7 +519,7 @@ func (a *App) RenameGame(opsDir, oldName, newName string) error {
 		if err != nil {
 			return fmt.Errorf("could not verify the deployment's status before renaming: %w", err)
 		}
-		if status.DropletExists || status.AppExists {
+		if stillDeployed(status) {
 			return fmt.Errorf("%s is still deployed (a droplet/app on Digital Ocean, or its container/database on the home server) — tear it down before renaming", oldName)
 		}
 	}
@@ -549,7 +549,7 @@ func (a *App) DeleteGame(opsDir, appName string) error {
 		if err != nil {
 			return fmt.Errorf("could not verify the deployment's status before deleting: %w", err)
 		}
-		if status.DropletExists || status.AppExists {
+		if stillDeployed(status) {
 			return fmt.Errorf("%s is still deployed (a droplet/app on Digital Ocean, or its container/database on the home server) — tear it down first", appName)
 		}
 	}
@@ -932,18 +932,154 @@ func holocronLANURL(conf deployconf.DeployConf) string {
 	return "http://" + holocron.Host(target) + ":" + strings.TrimSpace(conf.HolocronHostPort)
 }
 
-// gameStatus reads a game's deployed state from wherever it runs: Digital Ocean
-// (by its APP_NAME) or the home server (asking funnel.sh). game is the games/
-// directory name.
+// gameStatus reads a game's deployed state live from every deployment target
+// (see liveStatus). game is the games/ directory name.
 func (a *App) gameStatus(opsDir, game string, conf deployconf.DeployConf) (scriptrunner.StatusResult, error) {
-	if !conf.IsHolocron() {
-		return scriptrunner.CheckStatus(conf.AppName)
+	var doRes scriptrunner.StatusResult
+	var doErr error
+	var hl holocronProbe
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		doRes, doErr = scriptrunner.CheckStatus(conf.AppName)
+	}()
+	go func() {
+		defer wg.Done()
+		hl = probeHolocron(opsDir, game, conf)
+	}()
+	wg.Wait()
+	return a.liveStatus(opsDir, game, conf, doRes, doErr, hl)
+}
+
+// holocronProbe is the home server's answer for a game. Skipped is set when
+// the home server isn't set up on this computer and the game doesn't use it, so
+// it isn't listed as a target at all.
+type holocronProbe struct {
+	Info    scriptrunner.HolocronInfo
+	Err     error
+	Skipped bool
+}
+
+// probeHolocron asks the home server about a game whatever its TARGET says.
+func probeHolocron(opsDir, game string, conf deployconf.DeployConf) holocronProbe {
+	if _, err := holocron.SSHTarget(); err != nil && !conf.IsHolocron() {
+		return holocronProbe{Skipped: true}
 	}
-	info, err := scriptrunner.CheckHolocron(opsDir, game)
+	info, err := scriptrunner.ProbeHolocron(opsDir, game)
+	return holocronProbe{Info: info, Err: err}
+}
+
+// liveStatus combines Digital Ocean's answer (doRes, doErr) and the home
+// server's (hl) into the status the rest of the GUI works from, with every
+// target's own answer in Targets. That status is the one for the target the
+// game is recorded at (deploy.conf's TARGET, or the deployed-to record), with
+// one exception: when that target has none of the game, another target has it
+// fully up, there is no record yet and no script is running for it, the game
+// is recorded as deployed there (what create.sh writes after a deploy) and
+// that target's status is used. Without this a game deployed before the record
+// existed, or from another copy of this tool, showed as not deployed and the
+// GUI offered a Deploy the box then refused.
+func (a *App) liveStatus(opsDir, game string, conf deployconf.DeployConf, doRes scriptrunner.StatusResult, doErr error, hl holocronProbe) (scriptrunner.StatusResult, error) {
+	targets := []scriptrunner.TargetStatus{doTargetStatus(doRes, doErr)}
+	var hlRes scriptrunner.StatusResult
+	if !hl.Skipped {
+		targets = append(targets, holocronTargetStatus(hl.Info, hl.Err))
+		if hl.Err == nil {
+			hlRes = hl.Info.StatusResult(holocronLANURL(conf))
+		}
+	}
+
+	primary, primaryErr := doRes, doErr
+	other, otherOK, otherTarget := hlRes, !hl.Skipped && hl.Err == nil, "holocron"
+	if conf.IsHolocron() {
+		primary, primaryErr = hlRes, hl.Err
+		other, otherOK, otherTarget = doRes, doErr == nil, "digitalocean"
+	}
+	if primaryErr == nil && otherOK && conf.DeployedTo == "" &&
+		!(primary.DropletExists || primary.AppExists) && other.DropletExists && other.AppExists &&
+		!scriptrunner.Busy(game) {
+		if err := recordDeployment(opsDir, game, otherTarget); err == nil {
+			primary = other
+		}
+	}
+	if primaryErr != nil {
+		return scriptrunner.StatusResult{}, primaryErr
+	}
+	primary.Targets = targets
+	return primary, nil
+}
+
+// recordDeployment writes games/GAME/deployed-to the way create.sh does
+// (gsd_record_deployment): one word and a newline.
+func recordDeployment(opsDir, game, target string) error {
+	return os.WriteFile(filepath.Join(gameConfigDir(opsDir, game), deployconf.DeployedToFile), []byte(target+"\n"), 0o644)
+}
+
+// stillDeployed reports whether any target holds any of the game, so renaming
+// or deleting its local folder can't lose track of a copy that is still up.
+func stillDeployed(status scriptrunner.StatusResult) bool {
+	if status.DropletExists || status.AppExists {
+		return true
+	}
+	for _, t := range status.Targets {
+		if t.State == "up" || t.State == "partial" {
+			return true
+		}
+	}
+	return false
+}
+
+// doTargetStatus is Digital Ocean's answer as a TargetStatus.
+func doTargetStatus(res scriptrunner.StatusResult, err error) scriptrunner.TargetStatus {
+	t := scriptrunner.TargetStatus{Target: "digitalocean"}
+	switch {
+	case err != nil:
+		t.State, t.Detail, t.Error = "unknown", "Couldn't ask Digital Ocean.", err.Error()
+	case res.DropletExists && res.AppExists:
+		t.State, t.Detail = "up", "App and database droplet are both up."
+	case res.DropletExists:
+		t.State, t.Detail = "partial", "Only the database droplet exists."
+	case res.AppExists:
+		t.State, t.Detail = "partial", "Only the app exists."
+	default:
+		t.State, t.Detail = "down", "Nothing deployed."
+	}
+	return t
+}
+
+// holocronTargetStatus is the home server's answer as a TargetStatus.
+func holocronTargetStatus(info scriptrunner.HolocronInfo, err error) scriptrunner.TargetStatus {
+	t := scriptrunner.TargetStatus{Target: "holocron"}
 	if err != nil {
-		return scriptrunner.StatusResult{}, err
+		t.State, t.Detail, t.Error = "unknown", "Couldn't ask the home server.", err.Error()
+		return t
 	}
-	return info.StatusResult(holocronLANURL(conf)), nil
+	container := info.App != "" && info.App != "absent"
+	var found []string
+	if container {
+		found = append(found, "container "+info.App)
+	}
+	if info.Database {
+		found = append(found, "database")
+	}
+	if info.EnvFile {
+		found = append(found, "env file")
+	}
+	switch {
+	case container && info.Database:
+		t.State = "up"
+	case len(found) > 0:
+		t.State = "partial"
+	default:
+		t.State, t.Detail = "down", "Nothing deployed."
+		return t
+	}
+	t.Detail = "Found: " + strings.Join(found, ", ") + "."
+	if info.Funnel {
+		t.Detail += " Public through Funnel."
+	}
+	return t
 }
 
 // CheckGameStatus is CheckStatus for the games/ directory name, so it works for
@@ -989,64 +1125,65 @@ func (a *App) CheckStatus(appName string) (scriptrunner.StatusResult, error) {
 }
 
 // ListGameStatuses returns the deployed state of every listed game (names from
-// ListGames) for the sidebar. Digital Ocean games are answered from one pair of
-// doctl calls; each home-server game asks the box (in parallel). Each game's
-// APP_NAME and MAX_UPTIME_HOURS come from its own deploy.conf; a game without
-// one is reported with HasConf false rather than failing the batch, and a home
-// server that can't be reached marks just those games with an Error.
+// ListGames) for the sidebar, checked live on every target (see liveStatus).
+// Digital Ocean is answered for all games from one pair of doctl calls; the
+// home server is asked once per game, in parallel. Each game's APP_NAME and
+// MAX_UPTIME_HOURS come from its own deploy.conf; a game without one is
+// reported with HasConf false rather than failing the batch, and a target that
+// can't be reached marks just the games recorded there with an Error.
 func (a *App) ListGameStatuses(opsDir string, games []string) ([]scriptrunner.GameStatus, error) {
 	opsDir = a.pin(opsDir)
 	if err := a.checkGame(games...); err != nil {
 		return nil, err
 	}
+	confs := map[string]deployconf.DeployConf{}
 	doRefs := make([]scriptrunner.GameRef, 0, len(games))
-	holocronGames := map[string]deployconf.DeployConf{}
+	anyHolocron := false
 	for _, game := range games {
-		ref := scriptrunner.GameRef{Game: game}
 		path := filepath.Join(gameConfigDir(opsDir, game), "deploy.conf")
-		if deployconf.Exists(path) {
-			if conf, err := deployconf.Load(path); err == nil && conf.AppName != "" {
-				if conf.IsHolocron() {
-					holocronGames[game] = conf
-					continue
-				}
-				ref.HasConf = true
-				ref.AppName = conf.AppName
-				ref.MaxUptimeHours = conf.MaxUptime()
-			}
+		if !deployconf.Exists(path) {
+			continue
 		}
-		doRefs = append(doRefs, ref)
+		conf, err := deployconf.Load(path)
+		if err != nil || conf.AppName == "" {
+			continue
+		}
+		confs[game] = conf
+		anyHolocron = anyHolocron || conf.IsHolocron()
+		doRefs = append(doRefs, scriptrunner.GameRef{Game: game, HasConf: true, AppName: conf.AppName, MaxUptimeHours: conf.MaxUptime()})
 	}
 
-	// Digital Ocean is only asked about when some game lives there, so a setup
-	// that is all home-server games never needs doctl for the sidebar.
-	doStatuses := map[string]scriptrunner.GameStatus{}
+	doStatuses := map[string]scriptrunner.StatusResult{}
+	var doErr error
 	if len(doRefs) > 0 {
-		list, err := scriptrunner.ListGameStatuses(doRefs)
-		if err != nil && len(holocronGames) == 0 {
-			return nil, err
+		var list []scriptrunner.GameStatus
+		list, doErr = scriptrunner.ListGameStatuses(doRefs)
+		// With every game on Digital Ocean a failed listing says nothing about
+		// any of them: keep the sidebar's previous tags instead.
+		if doErr != nil && !anyHolocron {
+			return nil, doErr
 		}
 		for _, gs := range list {
-			doStatuses[gs.Game] = gs
+			doStatuses[gs.Game] = gs.Status
 		}
 	}
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	holocronStatuses := map[string]scriptrunner.GameStatus{}
-	for game, conf := range holocronGames {
+	statuses := map[string]scriptrunner.GameStatus{}
+	for game, conf := range confs {
 		wg.Add(1)
 		go func(game string, conf deployconf.DeployConf) {
 			defer wg.Done()
 			gs := scriptrunner.GameStatus{Game: game, HasConf: true, MaxUptimeHours: conf.MaxUptime()}
-			info, err := scriptrunner.CheckHolocron(opsDir, game)
+			status, err := a.liveStatus(opsDir, game, conf, doStatuses[game], doErr, probeHolocron(opsDir, game, conf))
 			if err != nil {
 				gs.Error = err.Error()
 			} else {
-				gs.Status = info.StatusResult(holocronLANURL(conf))
+				gs.Status = status
 			}
 			mu.Lock()
-			holocronStatuses[game] = gs
+			statuses[game] = gs
 			mu.Unlock()
 		}(game, conf)
 	}
@@ -1054,9 +1191,7 @@ func (a *App) ListGameStatuses(opsDir string, games []string) ([]scriptrunner.Ga
 
 	out := make([]scriptrunner.GameStatus, 0, len(games))
 	for _, game := range games {
-		if gs, ok := holocronStatuses[game]; ok {
-			out = append(out, gs)
-		} else if gs, ok := doStatuses[game]; ok {
+		if gs, ok := statuses[game]; ok {
 			out = append(out, gs)
 		} else {
 			out = append(out, scriptrunner.GameStatus{Game: game})

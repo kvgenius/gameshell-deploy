@@ -2657,3 +2657,33 @@ html.framed .shell-owned {
 html.web .source-radio-group {
   display: none !important;
 }
+
+/* Where it's deployed: one row per deployment target. */
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.target-name {
+  font-weight: 600;
+  min-width: 7.5rem;
+}
+
+.target-detail {
+  flex-basis: 100%;
+  padding-left: calc(8px + 0.5rem);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.icon-button.spinning svg {
+  animation: spin 1s linear infinite;
+}

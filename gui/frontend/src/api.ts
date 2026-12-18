@@ -210,6 +210,19 @@ export interface StatusResult {
   holocron: boolean;
   // Whether Tailscale Funnel is serving the game (home server only).
   funnelOn: boolean;
+  // What every deployment target holds of the game, checked live (see
+  // TargetStatus in scriptrunner.go). Missing when it wasn't checked.
+  targets?: TargetStatus[];
+}
+
+// One deployment target's live answer for a game.
+export interface TargetStatus {
+  target: "digitalocean" | "holocron" | string;
+  // up: app and database both there; partial: only some of it; down: nothing;
+  // unknown: the target couldn't be asked (error says why).
+  state: "up" | "partial" | "down" | "unknown";
+  detail: string;
+  error: string;
 }
 
 // One game's row from listGameStatuses — everything the sidebar needs about a

@@ -300,6 +300,42 @@ test_info_prints_the_one_machine_readable_line() {
 	assert_eq "$OUT" "$(printf 'HOLOCRON_INFO\trunning\tyes\t2026-12-05T10:00:00Z\tno\t')" "carriage return stripped"
 }
 
+test_info_reports_the_env_file_and_matches_funnel_by_port() {
+	setup_holocron
+	on ssh '*HOLOCRON_INFO*' 0 'HOLOCRON_INFO\trunning\tyes\t2026-12-05T10:00:00Z\tyes\thttps://box.example\tyes\n'
+	run_script funnel.sh "$APP" info
+	assert_rc 0
+	assert_out_has "$(printf 'https://box.example\tyes')"
+	assert_remote_has 'sudo test -e "$ENVF" && envfile=yes'
+	# The Funnel check once held a raw backspace where a word boundary was
+	# meant, so it never matched and every game read as private.
+	assert_remote_has 'grep -Eq "127\.0\.0\.1:$HP([^0-9]|\$)"'
+	if remote_scripts | LC_ALL=C grep -q "$(printf '\b')"; then
+		fail "the remote script contains a backspace character"
+	fi
+}
+
+test_probe_answers_for_a_game_set_up_for_digital_ocean() {
+	write_conf
+	RUN_ENV+=("HOLOCRON_SSH_TARGET=user@box.example")
+	on ssh '*HOLOCRON_INFO*' 0 'HOLOCRON_INFO\trunning\tyes\t2026-12-05T10:00:00Z\tno\t\tyes\n'
+	run_script funnel.sh "$APP" probe
+	assert_rc 0
+	assert_out_has "HOLOCRON_INFO"
+	assert_out_lacks "is not a holocron game"
+	# Without HOLOCRON_HOST_PORT the container's own published port is used.
+	assert_remote_has 'HP=$cp'
+}
+
+test_info_still_refuses_a_game_set_up_for_digital_ocean() {
+	write_conf
+	RUN_ENV+=("HOLOCRON_SSH_TARGET=user@box.example")
+	run_script funnel.sh "$APP" info
+	assert_rc 1
+	assert_out_has "is not a holocron game"
+	assert_not_called 'ssh *'
+}
+
 test_funnel_on_needs_a_configured_port() {
 	setup_holocron
 	run_script funnel.sh "$APP" on --yes

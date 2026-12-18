@@ -26,3 +26,16 @@ func TestParseHolocronInfoAbsentAndShortLines(t *testing.T) {
 		t.Fatal("expected an error when there is no HOLOCRON_INFO line")
 	}
 }
+
+func TestParseHolocronInfoEnvFile(t *testing.T) {
+	got, err := parseHolocronInfo("HOLOCRON_INFO\tabsent\tno\t\tno\t\tyes\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.EnvFile || !got.Present() {
+		t.Fatalf("an env file alone should count as present: %+v", got)
+	}
+	if (HolocronInfo{App: "absent"}).Present() {
+		t.Fatal("nothing on the box should not count as present")
+	}
+}

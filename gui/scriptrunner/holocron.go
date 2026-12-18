@@ -29,11 +29,20 @@ type HolocronInfo struct {
 	// FunnelURL the public address it is served at.
 	Funnel    bool   `json:"funnel"`
 	FunnelURL string `json:"funnelUrl"`
+	// EnvFile is whether the game's env file is on the box, which is what
+	// create.sh checks before it refuses to create the game again.
+	EnvFile bool `json:"envFile"`
+}
+
+// Present reports whether anything of the game is on the home server: its
+// container, its database or its env file.
+func (i HolocronInfo) Present() bool {
+	return (i.App != "" && i.App != "absent") || i.Database || i.EnvFile
 }
 
 // parseHolocronInfo reads funnel.sh's HOLOCRON_INFO line:
 //
-//	HOLOCRON_INFO  app  database(yes|no)  created  funnel(yes|no)  funnel-url
+//	HOLOCRON_INFO  app  database(yes|no)  created  funnel(yes|no)  funnel-url  envfile(yes|no)
 //
 // Other lines (progress noise, the occasional WSL banner) are skipped.
 func parseHolocronInfo(out string) (HolocronInfo, error) {
@@ -55,6 +64,7 @@ func parseHolocronInfo(out string) (HolocronInfo, error) {
 			Created:   get(3),
 			Funnel:    get(4) == "yes",
 			FunnelURL: get(5),
+			EnvFile:   get(6) == "yes",
 		}
 		if info.App == "" {
 			info.App = "absent"
@@ -101,6 +111,17 @@ func holocronScript(opsDir, game string, args []string) (string, error) {
 // games/ directory name.
 func CheckHolocron(opsDir, game string) (HolocronInfo, error) {
 	out, err := holocronScript(opsDir, game, []string{"info"})
+	if err != nil {
+		return HolocronInfo{}, err
+	}
+	return parseHolocronInfo(out)
+}
+
+// ProbeHolocron asks the home server about a game whatever its TARGET says, so
+// a copy that is up there while deploy.conf (or the deployed-to record) points
+// at Digital Ocean is still seen. It only reads.
+func ProbeHolocron(opsDir, game string) (HolocronInfo, error) {
+	out, err := holocronScript(opsDir, game, []string{"probe"})
 	if err != nil {
 		return HolocronInfo{}, err
 	}

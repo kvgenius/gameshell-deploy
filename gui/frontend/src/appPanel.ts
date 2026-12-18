@@ -28,7 +28,12 @@ export async function refreshStatus(): Promise<void> {
     state.codeCheck = null;
     return;
   }
-  state.status = await checkGameStatus(state.opsDir, state.appName);
+  const game = state.appName;
+  const wasHolocron = state.status?.holocron;
+  state.status = await checkGameStatus(state.opsDir, game);
+  // The status check may have recorded where the game really is (see
+  // liveStatus in backend.go); re-read deploy.conf's view of it when so.
+  if (wasHolocron !== undefined && wasHolocron !== state.status.holocron) await refreshDeployConf(game);
   // Whether there's undeployed code depends on whether an app exists, so
   // every status refresh (game selected, run finished) re-asks. Not awaited:
   // it makes network calls and shouldn't hold up showing the game.
@@ -52,6 +57,17 @@ export async function refreshAllStatuses(): Promise<void> {
     if (request !== statusRequest) return;
     state.gameStatuses = result;
     statusesFetchedAt = Date.now();
+    // The selected game's panels (Funnel, Where it's deployed, Manage) work from
+    // state.status, which was otherwise only read when the game was picked or a
+    // run finished: a Funnel turned on elsewhere stayed "off" until reselecting.
+    // Not while a script runs for it, which owns its status until it finishes.
+    const selected = result.find((g) => g.game === state.appName);
+    const settling = Date.now() < (reconcilingUntil.get(state.appName) ?? 0);
+    if (selected && selected.hasConf && !selected.error && !state.loadingGame && !runningKind(state.appName) && !settling) {
+      const moved = state.status?.holocron !== selected.status.holocron;
+      state.status = selected.status;
+      if (moved) void refreshDeployConf(state.appName).then(notify);
+    }
     notify();
   } catch {
     // keep what's showing
@@ -81,7 +97,13 @@ export function statusesStale(maxAgeMs: number): boolean {
 // just hadn't caught up to its own deletion yet. Requiring two consecutive
 // disagreeing reads, spaced delayMs apart, filters that out while still
 // self-healing a genuinely wrong optimistic value (which keeps disagreeing).
+// Until when a just-finished run's status is still being reconciled, per game:
+// refreshAllStatuses leaves the selected game's status alone till then, so a
+// lagging Digital Ocean listing can't undo the optimistic value.
+const reconcilingUntil = new Map<string, number>();
+
 export function scheduleStatusReconcile(appName: string, delayMs = 6000): void {
+  reconcilingUntil.set(appName, Date.now() + 3 * delayMs + 5000);
   const deployed = (s: StatusResult) => s.dropletExists || s.appExists;
 
   async function probe(): Promise<StatusResult | null> {

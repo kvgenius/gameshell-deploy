@@ -35,6 +35,17 @@ test_a_fresh_game_is_created_built_and_started_in_order() {
 	assert_no_leftovers
 }
 
+test_only_the_games_env_folder_is_locked_down() {
+	setup_holocron
+	deploy
+	assert_rc 0
+	# /etc/holocron holds other services' settings: locking it to root once
+	# stopped every heartbeat. Only the games folder gets mode 700.
+	assert_remote_has 'sudo install -d -m 700 "$ENV_DIR"'
+	assert_remote_has '[ -d /etc/holocron ] || sudo install -d -m 755 /etc/holocron'
+	assert_remote_lacks 'install -d -m 700 /etc/holocron'
+}
+
 test_the_box_is_told_the_validated_settings_and_not_secrets() {
 	setup_holocron 'HOLOCRON_BIND=0.0.0.0' 'HOLOCRON_CPUS=2' 'HOLOCRON_MEMORY=1g' 'GIT_BRANCH=main'
 	on git 'ls-remote --exit-code*' 0

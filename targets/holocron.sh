@@ -508,7 +508,11 @@ holocron_create() {
 	if ! printf '%s' "${HL_EXTRA_LINES:-}" | hl_remote '
 		EXTRA=$(cat)
 		umask 077
-		sudo install -d -m 700 /etc/holocron "$ENV_DIR"
+		# Only the games folder is locked down. /etc/holocron is shared with
+		# other services on the box (heartbeats read their URLs from it as
+		# kvg), so it is created when missing but its mode is never changed.
+		[ -d /etc/holocron ] || sudo install -d -m 755 /etc/holocron
+		sudo install -d -m 700 "$ENV_DIR"
 		PW=$(python3 -c "import secrets; print(secrets.token_hex(24))")
 		TMP=$(sudo mktemp "$ENV_DIR/.env.XXXXXX")
 		{

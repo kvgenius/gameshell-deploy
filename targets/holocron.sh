@@ -605,10 +605,9 @@ holocron_delete() {
 		echo "No database for $APP_NAME in the shared MariaDB, nothing to back up."
 	fi
 
-	# Take it off the internet first if Funnel points at this game.
-	if [[ -n "$HOLOCRON_FUNNEL_PORT" ]]; then
-		hl_funnel_off_if_ours || true
-	fi
+	# Take it off the internet first if Funnel points at this game, whether or
+	# not deploy.conf names a Funnel port.
+	hl_funnel_off_if_ours || true
 
 	hl_divider "Removing Container, Database and Files..."
 	hl_remove_everything
@@ -743,13 +742,43 @@ holocron_redeploy() {
 
 # The line "tailscale funnel status" prints for a published port mentions the
 # proxy target, e.g. "|-- / proxy http://127.0.0.1:12016".
+# Every "(Funnel on)" entry whose proxy targets this game is turned off, found
+# from the status itself: the game's deploy.conf port and the port its container
+# is really published on are both matched, and HOLOCRON_FUNNEL_PORT need not be
+# set (Funnel may have been turned on by hand or under an older config).
 hl_funnel_off_if_ours() {
 	hl_remote '
-		if sudo tailscale funnel status 2>/dev/null | grep -q "127.0.0.1:$HP"; then
-			FP="'"$HOLOCRON_FUNNEL_PORT"'"
-			sudo tailscale funnel --https="$FP" off
-			echo "Funnel port $FP turned off (it pointed at this game)."
+		cp=$(sudo docker inspect -f "{{range .NetworkSettings.Ports}}{{range .}}{{.HostPort}} {{end}}{{end}}" "$CONTAINER" 2>/dev/null || true)
+		fs=$(sudo tailscale funnel status 2>/dev/null || true)
+		fps=
+		u=
+		on=no
+		while IFS= read -r line; do
+			case "$line" in
+				https://*)
+					u=${line%% *}
+					on=no
+					case "$line" in *"Funnel on"*) on=yes ;; esac
+					continue
+					;;
+			esac
+			[ "$on" = yes ] || continue
+			for p in $HP $cp; do
+				if printf "%s\n" "$line" | grep -Eq "127\.0\.0\.1:$p([^0-9]|\$)"; then
+					fp=${u##*:}
+					case "$fp" in "" | *[!0-9]*) fp=443 ;; esac
+					fps="$fps $fp"
+				fi
+			done
+		done < <(printf "%s\n" "$fs")
+		fps=$(printf "%s\n" $fps | sort -u)
+		if [ -z "$fps" ]; then
+			echo "Funnel: nothing points at this game."
 		fi
+		for fp in $fps; do
+			sudo tailscale funnel --https="$fp" off
+			echo "Funnel port $fp turned off (it pointed at this game)."
+		done
 	'
 }
 

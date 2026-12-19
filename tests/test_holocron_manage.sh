@@ -108,7 +108,18 @@ test_delete_takes_the_game_off_funnel_first() {
 	run_script delete.sh "$APP" --backup=no
 	assert_rc 0
 	assert_remote_order 'tailscale funnel status' 'DROP DATABASE IF EXISTS'
-	assert_remote_has 'FP="8443"'
+	assert_remote_has 'sudo tailscale funnel --https="$fp" off'
+}
+
+test_delete_checks_funnel_even_without_a_funnel_port_in_deploy_conf() {
+	# card-judge was deleted with Funnel still on: the check only matched the
+	# configured port. It now reads the status for anything aimed at the game.
+	setup_holocron
+	box_has_the_game
+	run_script delete.sh "$APP" --backup=no
+	assert_rc 0
+	assert_remote_order 'tailscale funnel status' 'DROP DATABASE IF EXISTS'
+	assert_remote_has '*"Funnel on"*) on=yes'
 }
 
 ################################################################################
